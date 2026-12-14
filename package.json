@@ -14,24 +14,24 @@
     "db:migrate:remote": "wrangler d1 migrations apply prnb-youtube-calendar --remote"
   },
   "dependencies": {
-    "@tanstack/react-query": "^5.108.4",
+    "@tanstack/react-query": "^5.108.6",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
     "hono": "^4.13.23",
-    "lucide-react": "^1.84.0",
+    "lucide-react": "^1.88.0",
     "motion": "^14.14.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^1.70.2",
+    "@cloudflare/vite-plugin": "^1.72.1",
     "@tailwindcss/vite": "^4.3.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
-    "vite": "^8.4.0",
+    "vite": "^8.4.1",
     "wrangler": "^4.158.0"
   },
   "overrides": {
