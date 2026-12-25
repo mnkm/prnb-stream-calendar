@@ -136,6 +136,8 @@ npx wrangler d1 execute prnb-youtube-calendar --remote \
 | `songlist_talent` | 楽曲リストのサイトの talent パラメータの値(例: `nina`)。入れると「楽曲リストを開く」ボタンが出る |
 | `twitch_login` | Twitch のログイン名(`twitch.tv/◯◯` の部分)。入れると次の Cron から Twitch の配信も取り込む |
 
+カレンダーアプリでの購読(iCal)に対応させるため、`src/shared/ical.ts` にチャンネルのキーを足します。足さなければ、全チャンネルの `all` にだけ入ります。
+
 チャンネルを 1 つ増やすと、YouTube API の使用量が 1 日に約 350〜650 ユニット増えます。1 日の上限は 10,000 ユニットなので、増やす前に見積もってください(内訳は [docs/details.md](docs/details.md) の「クォータの目安」)。
 
 ### 依存パッケージの固定
