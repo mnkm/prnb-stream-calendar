@@ -48,6 +48,7 @@ import {
   markVanishedLivesStmt,
   playlistItemsPageStmts,
   readTwitchState,
+  recheckMissingSetlistsStmt,
   saveBackfillProgress,
   saveMorningCheckStmts,
   saveScanProgress,
@@ -145,6 +146,8 @@ const SETLIST_CHECK_HOURS = [0.25, 0.5, 1, 6, 24, 72, 168];
  * (歌のあとにも雑談が続くことが多く、終了直後にセトリが書かれていることは少ない)。最後の時刻は歌枠と同じにする
  */
 const SETLIST_CHECK_HOURS_OTHER = [1, 6, 24, 72, 168];
+/** 非公開・削除で読めなかった配信を、予定の時刻をすべて過ぎたあとに確認し直すまでの時間 */
+const SETLIST_MISSING_RETRY_MS = 24 * 3600_000;
 /** 関連性順で確認するコメントの数(固定コメントは先頭に来るが、固定されていないセトリも拾うため) */
 const SETLIST_COMMENTS = 20;
 /** セトリの続きを探す返信の数(古い順。comments.list で 1 回に取れる上限) */
@@ -633,10 +636,11 @@ async function checkAvailability(db: D1Database, yt: YouTubeClient, budget: Requ
   const found = new Map(videos.map((v) => [v.id, v]));
   const stamp = toIsoSeconds(now);
   const isUnlisted = (v: YtVideo) => v.status?.privacyStatus === 'unlisted';
-  // 再び公開されたものは、配信の状態や長さも取り直す
+  // 再び公開されたものは、配信の状態や長さを取り直し、セトリが見つかっていなければもう一度確認する
   const restored = targets.flatMap((t) => (t.unavailable_at && found.has(t.id) ? [found.get(t.id)!] : []));
   await writeBatch(db, [
     ...upsertVideoStmts(db, restored.map((v) => toVideoRow(v, false, false)), stamp),
+    recheckMissingSetlistsStmt(db, restored.map((v) => v.id), stamp),
     ...availabilityStmts(
       db,
       {
@@ -838,7 +842,8 @@ async function twitchArchiveStmts(
  * 歌枠は、配信終了の 15 分後・30 分後、1・6・24 時間後、3・7 日後に確認し(SETLIST_CHECK_HOURS)、見つかったあとも 7 日後までは
  * 確認し直して、より良いコメントがあれば差し替える。7 日を過ぎたら確認をやめる(見つかっていなければあきらめる)。
  * タイトルに「歌枠」が無い配信は、終了から 7 日以内のものだけを、回数を減らして確認し(SETLIST_CHECK_HOURS_OTHER)、
- * セトリらしい書き方で曲として読めるコメントだけを保存する(pickMarkedSetlistComment)
+ * セトリらしい書き方で曲として読めるコメントだけを保存する(pickMarkedSetlistComment)。
+ * 非公開・削除で読めない配信は、見つからなかったことにせず、再び公開されたときに確認できるように次の確認の日時を残す
  */
 async function checkSetlists(db: D1Database, yt: YouTubeClient, budget: RequestBudget) {
   // 対象の読み取り 1 回 + タイトルの取り直し 1 回 + 書き込み 1 回 + 1 本以上の確認が入らなければ、次回に回す
@@ -854,6 +859,8 @@ async function checkSetlists(db: D1Database, yt: YouTubeClient, budget: RequestB
   });
 
   const stmts: D1PreparedStatement[] = [];
+  // videos.list に返ってこなかった(非公開・削除された)配信。取り直せなかったときは空のまま
+  let missing = new Set<string>();
   // 終わったあとにタイトルを変える配信がある(歌枠から雑談に変えたなど)。全体の同期は配信中と配信予定だけを取り直すので、
   // 確認する配信のタイトルをここで取り直し、歌枠かどうかを今のタイトルで決める(10 本まで 1 unit)。
   // 点検(auditSetlists)も保存したタイトルで歌枠かどうかを決めるので、取り直したものは保存する
@@ -865,6 +872,7 @@ async function checkSetlists(db: D1Database, yt: YouTubeClient, budget: RequestB
         const title = titles.get(target.id);
         if (title !== undefined) target.is_utawaku = title.includes('歌枠') ? 1 : 0;
       }
+      missing = new Set(targets.filter((t) => !titles.has(t.id)).map((t) => t.id));
       stmts.push(...upsertVideoStmts(db, videos.map((v) => toVideoRow(v, false, false)), nowIso()));
     } catch (err) {
       // 取り直せなかったときは、保存してあるタイトルのまま確認する(予算切れは、このあとの確認でも同じなので止める)
@@ -875,6 +883,21 @@ async function checkSetlists(db: D1Database, yt: YouTubeClient, budget: RequestB
   for (const target of targets) {
     if (budget.remaining <= 1) break; // 最後の書き込みの分を残す
     const checkHours = target.is_utawaku ? SETLIST_CHECK_HOURS : SETLIST_CHECK_HOURS_OTHER;
+    if (missing.has(target.id)) {
+      // コメントも読めないので後回しにする。最後の時刻を過ぎても確認をやめない(やめると、点検で「見つからない」と
+      // 知らせてしまい、再び公開されても確認しない)。再生できないと分かれば(checkAvailability)、対象から外れる
+      stmts.push(
+        saveSetlistStmt(db, {
+          videoId: target.id,
+          comment: null,
+          checkedAt: toIsoSeconds(now),
+          nextCheckAt:
+            nextSetlistCheck(target.ended_at, now, checkHours) ??
+            toIsoSeconds(new Date(now.getTime() + SETLIST_MISSING_RETRY_MS)),
+        }),
+      );
+      continue;
+    }
     let comments: YtComment[] | null;
     let found: YtComment | null = null;
     try {
@@ -923,8 +946,8 @@ async function checkSetlists(db: D1Database, yt: YouTubeClient, budget: RequestB
         videoId: target.id,
         comment: found,
         checkedAt: toIsoSeconds(now),
-        // コメントが無効な配信は、もう確認しない
-        nextCheckAt: comments === null ? null : nextSetlistCheck(target.ended_at, now, checkHours),
+        // コメントが無効・動画が見つからない(null)ときも、一時的なことがあるので、予定どおり確認を続ける
+        nextCheckAt: nextSetlistCheck(target.ended_at, now, checkHours),
       }),
     );
   }

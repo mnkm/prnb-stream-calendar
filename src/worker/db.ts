@@ -815,6 +815,20 @@ export function saveSetlistStmt(db: D1Database, r: SetlistResult) {
     .bind(r.videoId, r.comment?.id ?? null, r.comment?.author ?? null, r.comment?.text ?? null, r.checkedAt, r.nextCheckAt);
 }
 
+/**
+ * セトリが見つからないまま確認をやめた配信を、もう一度確認するようにする(再び公開されたときに使う)。
+ * 確認の途中のもの(次に確認する日時があるもの)は、そのまま続ければよいので変えない
+ */
+export function recheckMissingSetlistsStmt(db: D1Database, videoIds: string[], now: string) {
+  if (videoIds.length === 0) return null;
+  return db
+    .prepare(
+      `UPDATE setlists SET next_check_at = ?1
+        WHERE text IS NULL AND next_check_at IS NULL AND video_id IN (${numberedPlaceholders(videoIds.length, 2)})`,
+    )
+    .bind(now, ...videoIds);
+}
+
 export async function getSetlist(db: D1Database, videoId: string): Promise<Setlist | null> {
   const row = await db
     .prepare('SELECT author, text FROM setlists WHERE video_id = ? AND text IS NOT NULL')
