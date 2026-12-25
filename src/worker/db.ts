@@ -332,6 +332,24 @@ export function availabilityStmts(
   return [found(r.publicIds, 0), found(r.unlistedIds, 1), missing];
 }
 
+/**
+ * YouTube で変わったタイトルを反映する(検索用の列も)。同じタイトルの行は書き換えない
+ * (updated_at は iCal の LAST-MODIFIED に使うので、変わったときだけ進める)
+ */
+export function updateTitlesStmt(db: D1Database, videos: { id: string; title: string }[], now: string) {
+  if (videos.length === 0) return null;
+  // 1 つの UPDATE 文でまとめて書き込めるよう、JSON で渡す
+  const values = JSON.stringify(videos.map((v) => ({ id: v.id, title: v.title, search: normalizeForSearch(v.title) })));
+  return db
+    .prepare(
+      `UPDATE videos SET title = n.title, search_title = n.search, updated_at = ?2
+         FROM (SELECT value ->> '$.id' AS id, value ->> '$.title' AS title, value ->> '$.search' AS search
+                 FROM json_each(?1)) AS n
+        WHERE videos.id = n.id AND videos.title IS NOT n.title`,
+    )
+    .bind(values, now);
+}
+
 export function upsertVideoStmts(db: D1Database, rows: VideoWriteRow[], now: string): D1PreparedStatement[] {
   if (rows.length === 0) return [];
   const stmt = db.prepare(
