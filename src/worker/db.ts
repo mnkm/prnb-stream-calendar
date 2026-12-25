@@ -816,17 +816,26 @@ export function saveSetlistStmt(db: D1Database, r: SetlistResult) {
 }
 
 /**
- * セトリが見つからないまま確認をやめた配信を、もう一度確認するようにする(再び公開されたときに使う)。
- * 確認の途中のもの(次に確認する日時があるもの)は、そのまま続ければよいので変えない
+ * 再び公開された歌枠のうち、セトリが見つかっていないものを、もう一度確認するようにする。
+ * 確認の予定が残っているもの(終了が recentSince 以降)はすぐに、過ぎているものは later に 1 回だけ確認する
+ * (非公開のあいだはコメントを書けないので、書かれるのを待つ。すぐに確認して終えると「見つからない」と知らせてしまう)
  */
-export function recheckMissingSetlistsStmt(db: D1Database, videoIds: string[], now: string) {
+export function recheckRestoredSetlistsStmt(
+  db: D1Database,
+  videoIds: string[],
+  q: { now: string; recentSince: string; later: string },
+) {
   if (videoIds.length === 0) return null;
   return db
     .prepare(
-      `UPDATE setlists SET next_check_at = ?1
-        WHERE text IS NULL AND next_check_at IS NULL AND video_id IN (${numberedPlaceholders(videoIds.length, 2)})`,
+      `INSERT INTO setlists (video_id, checked_at, next_check_at)
+       SELECT id, ?1, CASE WHEN ended_at >= ?2 THEN ?1 ELSE ?3 END
+         FROM videos
+        WHERE type = 'live' AND live_status = 'ended' AND members_only = 0 AND title LIKE '%歌枠%'
+          AND ended_at IS NOT NULL AND id IN (${numberedPlaceholders(videoIds.length, 4)})
+       ON CONFLICT (video_id) DO UPDATE SET next_check_at = excluded.next_check_at WHERE setlists.text IS NULL`,
     )
-    .bind(now, ...videoIds);
+    .bind(q.now, q.recentSince, q.later, ...videoIds);
 }
 
 export async function getSetlist(db: D1Database, videoId: string): Promise<Setlist | null> {
@@ -1048,7 +1057,10 @@ export interface SetlistAuditToNotify {
   text: string | null;
 }
 
-/** まだ知らせていない問題。since 以降にすでに知らせていれば(1 日 1 回まで)、何も返さない */
+/**
+ * まだ知らせていない問題。since 以降にすでに知らせていれば(1 日 1 回まで)、何も返さない。
+ * 再生できなくなったものと、セトリが見つからず確認し直すもの(再び公開されたなど)は、まだ知らせない
+ */
 export async function findSetlistAuditsToNotify(db: D1Database, since: string, limit: number) {
   const { results } = await db
     .prepare(
@@ -1057,7 +1069,8 @@ export async function findSetlistAuditsToNotify(db: D1Database, since: string, l
          JOIN videos v ON v.id = a.video_id
          JOIN channels c ON c.id = v.channel_id
          LEFT JOIN setlists s ON s.video_id = a.video_id
-        WHERE a.notified_at IS NULL
+        WHERE a.notified_at IS NULL AND v.unavailable_at IS NULL
+          AND (s.text IS NOT NULL OR s.next_check_at IS NULL)
           AND NOT EXISTS (SELECT 1 FROM setlist_audits WHERE notified_at >= ?)
         ORDER BY v.event_at
         LIMIT ?`,

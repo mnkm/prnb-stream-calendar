@@ -48,7 +48,7 @@ import {
   markVanishedLivesStmt,
   playlistItemsPageStmts,
   readTwitchState,
-  recheckMissingSetlistsStmt,
+  recheckRestoredSetlistsStmt,
   saveBackfillProgress,
   saveMorningCheckStmts,
   saveScanProgress,
@@ -146,8 +146,8 @@ const SETLIST_CHECK_HOURS = [0.25, 0.5, 1, 6, 24, 72, 168];
  * (歌のあとにも雑談が続くことが多く、終了直後にセトリが書かれていることは少ない)。最後の時刻は歌枠と同じにする
  */
 const SETLIST_CHECK_HOURS_OTHER = [1, 6, 24, 72, 168];
-/** 非公開・削除で読めなかった配信を、予定の時刻をすべて過ぎたあとに確認し直すまでの時間 */
-const SETLIST_MISSING_RETRY_MS = 24 * 3600_000;
+/** 予定の時刻をすべて過ぎた配信を、非公開・削除で読めなかったあとや、再び公開されたあとに確認し直すまでの時間 */
+const SETLIST_RETRY_MS = 24 * 3600_000;
 /** 関連性順で確認するコメントの数(固定コメントは先頭に来るが、固定されていないセトリも拾うため) */
 const SETLIST_COMMENTS = 20;
 /** セトリの続きを探す返信の数(古い順。comments.list で 1 回に取れる上限) */
@@ -636,11 +636,15 @@ async function checkAvailability(db: D1Database, yt: YouTubeClient, budget: Requ
   const found = new Map(videos.map((v) => [v.id, v]));
   const stamp = toIsoSeconds(now);
   const isUnlisted = (v: YtVideo) => v.status?.privacyStatus === 'unlisted';
-  // 再び公開されたものは、配信の状態や長さを取り直し、セトリが見つかっていなければもう一度確認する
+  // 再び公開されたものは、配信の状態や長さを取り直し、歌枠はセトリが見つかっていなければもう一度確認する
   const restored = targets.flatMap((t) => (t.unavailable_at && found.has(t.id) ? [found.get(t.id)!] : []));
   await writeBatch(db, [
     ...upsertVideoStmts(db, restored.map((v) => toVideoRow(v, false, false)), stamp),
-    recheckMissingSetlistsStmt(db, restored.map((v) => v.id), stamp),
+    recheckRestoredSetlistsStmt(db, restored.map((v) => v.id), {
+      now: stamp,
+      recentSince: isoBefore(now, SETLIST_CHECK_HOURS[SETLIST_CHECK_HOURS.length - 1] * 3600_000),
+      later: toIsoSeconds(new Date(now.getTime() + SETLIST_RETRY_MS)),
+    }),
     ...availabilityStmts(
       db,
       {
@@ -859,7 +863,7 @@ async function checkSetlists(db: D1Database, yt: YouTubeClient, budget: RequestB
   });
 
   const stmts: D1PreparedStatement[] = [];
-  // videos.list に返ってこなかった(非公開・削除された)配信。取り直せなかったときは空のまま
+  // videos.list に返ってこなかった(非公開・削除された)配信
   let missing = new Set<string>();
   // 終わったあとにタイトルを変える配信がある(歌枠から雑談に変えたなど)。全体の同期は配信中と配信予定だけを取り直すので、
   // 確認する配信のタイトルをここで取り直し、歌枠かどうかを今のタイトルで決める(10 本まで 1 unit)。
@@ -875,25 +879,24 @@ async function checkSetlists(db: D1Database, yt: YouTubeClient, budget: RequestB
       missing = new Set(targets.filter((t) => !titles.has(t.id)).map((t) => t.id));
       stmts.push(...upsertVideoStmts(db, videos.map((v) => toVideoRow(v, false, false)), nowIso()));
     } catch (err) {
-      // 取り直せなかったときは、保存してあるタイトルのまま確認する(予算切れは、このあとの確認でも同じなので止める)
-      if (err instanceof RequestBudgetExceededError) return;
+      // 取り直せなかったときは、非公開になったものを見分けられないので、次の実行で確認する
       console.warn('setlist target titles refresh failed', err);
+      return;
     }
   }
   for (const target of targets) {
     if (budget.remaining <= 1) break; // 最後の書き込みの分を残す
     const checkHours = target.is_utawaku ? SETLIST_CHECK_HOURS : SETLIST_CHECK_HOURS_OTHER;
     if (missing.has(target.id)) {
-      // コメントも読めないので後回しにする。最後の時刻を過ぎても確認をやめない(やめると、点検で「見つからない」と
-      // 知らせてしまい、再び公開されても確認しない)。再生できないと分かれば(checkAvailability)、対象から外れる
+      // コメントも読めないので後回しにする。セトリが見つかっていなければ、最後の時刻を過ぎても確認をやめない
+      // (やめると、点検で「見つからない」と知らせてしまう)。再生できないと分かれば(checkAvailability)、対象から外れる
+      const retryAt = target.has_setlist ? null : toIsoSeconds(new Date(now.getTime() + SETLIST_RETRY_MS));
       stmts.push(
         saveSetlistStmt(db, {
           videoId: target.id,
           comment: null,
           checkedAt: toIsoSeconds(now),
-          nextCheckAt:
-            nextSetlistCheck(target.ended_at, now, checkHours) ??
-            toIsoSeconds(new Date(now.getTime() + SETLIST_MISSING_RETRY_MS)),
+          nextCheckAt: nextSetlistCheck(target.ended_at, now, checkHours) ?? retryAt,
         }),
       );
       continue;
