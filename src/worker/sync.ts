@@ -65,6 +65,7 @@ import {
   upsertTwitchArchiveStmts,
   upsertTwitchClipStmts,
   upsertTwitchLiveStmts,
+  updateTitlesStmt,
   upsertVideoStmts,
   writeBatch,
 } from './db';
@@ -622,7 +623,8 @@ const nowIso = () => toIsoSeconds(new Date());
 /**
  * 取り込み済みの YouTube の動画が今も再生できるかを確認する(1 回の実行で 50 本、1 unit)。
  * 非公開・削除された動画は videos.list に返ってこないので、2 回続けて返ってこなければ再生できないものとして印を付け、
- * 再び返ってくるようになれば元に戻す。限定公開になったかどうかも残す。各動画を 1 日 1 回確認する
+ * 再び返ってくるようになれば元に戻す。限定公開になったかどうかも残す。各動画を 1 日 1 回確認する。
+ * 同じ応答にタイトルも入っているので、あとから変えられたタイトルもここで反映する
  */
 async function checkAvailability(db: D1Database, yt: YouTubeClient, budget: RequestBudget) {
   // 対象の読み取り 1 回 + videos.list 1 回 + 書き込み 1 回
@@ -639,6 +641,7 @@ async function checkAvailability(db: D1Database, yt: YouTubeClient, budget: Requ
   // 再び公開されたものは、配信の状態や長さを取り直し、歌枠はセトリが見つかっていなければもう一度確認する
   const restored = targets.flatMap((t) => (t.unavailable_at && found.has(t.id) ? [found.get(t.id)!] : []));
   await writeBatch(db, [
+    updateTitlesStmt(db, videos.map((v) => ({ id: v.id, title: v.snippet.title })), stamp),
     ...upsertVideoStmts(db, restored.map((v) => toVideoRow(v, false, false)), stamp),
     recheckRestoredSetlistsStmt(db, restored.map((v) => v.id), {
       now: stamp,
