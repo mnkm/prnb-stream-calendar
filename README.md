@@ -138,10 +138,6 @@ npx wrangler d1 execute prnb-youtube-calendar --remote \
 
 チャンネルを 1 つ増やすと、YouTube API の使用量が 1 日に約 350〜650 ユニット増えます。1 日の上限は 10,000 ユニットなので、増やす前に見積もってください(内訳は [docs/details.md](docs/details.md) の「クォータの目安」)。
 
-### 依存パッケージの固定
-
-`package.json` の `overrides` で、`undici` を `^7.30.1` に固定しています。開発用の `miniflare` が脆弱性のある `undici` 7.29.1 を指定しているためです。`undici` は開発サーバーだけで使い、本番の Worker には入りません。`npm ls undici --all` で `miniflare` が 7.30.1 以上を指定するようになったら、この `overrides` を消してください。
-
 ## 既知の制限
 
 - メンバー限定から一般公開に変わった動画には、「メン限」の印が付いたままになります。
