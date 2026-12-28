@@ -71,21 +71,20 @@ Cron の処理は `http://localhost:5173/cdn-cgi/local/scheduled` を開くと�
 
 ```bash
 npx cf auth login
-npx cf d1 create --name prnb-youtube-calendar   # 出力された ID を cloudflare.config.ts と package.json の db:migrate に記入
+npx cf d1 create --name prnb-youtube-calendar   # 出力された ID で cloudflare.config.ts、package.json、下のコマンド例を書き換える
 npm run db:migrate:remote
-npx cf workers secrets update YOUTUBE_API_KEY --worker prnb-youtube-calendar
-npx cf workers secrets update ADMIN_TOKEN --worker prnb-youtube-calendar
-npx cf workers secrets update GITHUB_TOKEN --worker prnb-youtube-calendar   # セットリストの点検の Issue 用
-npx cf workers secrets update TWITCH_CLIENT_ID --worker prnb-youtube-calendar   # Twitch の配信も表示する場合
-npx cf workers secrets update TWITCH_CLIENT_SECRET --worker prnb-youtube-calendar
-npm run deploy
+cp .dev.vars.example .dev.vars.production        # 本番のシークレットの値を記入(コミットされない)
+npm run build
+npx cf deploy --prebuilt --secrets-file .dev.vars.production
 ```
 
 Worker と D1 の名前は旧名の `prnb-youtube-calendar` のままです。
 
-`GITHUB_TOKEN` は fine-grained personal access token で作り、対象はこのリポジトリだけ、権限は Issues の Read and write だけにします。期限が切れると Issue が作られなくなり、Workers のログに `setlist audit failed` が出ます。期限の前に作り直し、`npx cf workers secrets update` で設定し直してください。
+シークレットは `cloudflare.config.ts` の `bindings.secret()` に書いたものがすべて必須で、1 つでも登録が無いとデプロイが失敗します。Twitch の配信を表示しないときは `TWITCH_CLIENT_ID` と `TWITCH_CLIENT_SECRET` を、セットリストの点検の Issue を作らないときは `GITHUB_TOKEN` を、`cloudflare.config.ts` から外します。登録済みの値は、次からのデプロイに引き継がれます。1 つだけ変えるときは `npx cf workers secrets update <名前> --worker prnb-youtube-calendar` を実行し、種類に `secret_text` を選んで値を入力します。
 
-自動デプロイは、Cloudflare のダッシュボードの Workers & Pages → `prnb-youtube-calendar` → Settings → Builds で、このリポジトリを接続して設定します(Build command: `npm run build`、Deploy command: `npx cf deploy --prebuilt`、Preview command: `npx cf previews deploy`)。`main` への push で本番にデプロイされ、ほかのブランチの push ではプレビュー版がアップロードされます。
+`GITHUB_TOKEN` は fine-grained personal access token で作り、対象はこのリポジトリだけ、権限は Issues の Read and write だけにします。期限が切れると Issue が作られなくなり、Workers のログに `setlist audit failed` が出ます。期限の前に作り直し、上のコマンドで設定し直してください。
+
+自動デプロイは、Cloudflare のダッシュボードの Workers & Pages → `prnb-youtube-calendar` → Settings → Builds で、このリポジトリを接続して設定します(Build command: `npm run build`、Deploy command: `npx cf deploy --prebuilt`、Preview command: `npx cf previews deploy`)。`main` への push で本番にデプロイされ、ほかのブランチの push ではプレビュー版がアップロードされます。Preview command には `--prebuilt` を付けません(プレビュー用の設定で作り直すため)。
 
 ## 運用
 
@@ -109,7 +108,7 @@ npx cf workers triggers deploy  # ビルドして、Cron の設定だけを本�
 
 ### 同期の状態の確認
 
-本番の D1 の同期の日時を確認します。日時は UTC です。
+本番の D1 の同期の日時を確認します。日時は UTC です。`cf d1` のコマンドは、`--local` を付けないと本番の D1 に対して動きます。
 
 ```bash
 npx cf d1 query 135d926c-0427-409d-8fcd-ab3d296bcc63 \
