@@ -65,27 +65,27 @@ npm run dev                      # http://localhost:5173
 curl -X POST -H "Authorization: Bearer <ADMIN_TOKEN>" http://localhost:5173/api/admin/sync
 ```
 
-Cron の処理は `http://localhost:5173/cdn-cgi/handler/scheduled` を開くと手動で実行できます。`.dev.vars` に Twitch のキーが無いときは、Twitch を同期しません。
+Cron の処理は `http://localhost:5173/cdn-cgi/local/scheduled` を開くと手動で実行できます。`.dev.vars` に Twitch のキーが無いときは、Twitch を同期しません。
 
 ### Cloudflare へのデプロイ
 
 ```bash
-npx wrangler login
-npx wrangler d1 create prnb-youtube-calendar   # 出力された database_id を wrangler.jsonc に記入
+npx cf auth login
+npx cf d1 create --name prnb-youtube-calendar   # 出力された ID で cloudflare.config.ts、package.json、下のコマンド例を書き換える
 npm run db:migrate:remote
-npx wrangler secret put YOUTUBE_API_KEY
-npx wrangler secret put ADMIN_TOKEN
-npx wrangler secret put GITHUB_TOKEN          # セットリストの点検の Issue 用
-npx wrangler secret put TWITCH_CLIENT_ID      # Twitch の配信も表示する場合
-npx wrangler secret put TWITCH_CLIENT_SECRET
-npm run deploy
+cp .dev.vars.example .dev.vars.production        # 本番のシークレットの値を記入(GITHUB_TOKEN は行頭の # を外す)
+npm run build
+npx cf deploy --prebuilt --secrets-file .dev.vars.production
+rm .dev.vars.production                          # 登録した値は引き継がれるので、ファイルは消す
 ```
 
 Worker と D1 の名前は旧名の `prnb-youtube-calendar` のままです。
 
-`GITHUB_TOKEN` は fine-grained personal access token で作り、対象はこのリポジトリだけ、権限は Issues の Read and write だけにします。期限が切れると Issue が作られなくなり、Workers のログに `setlist audit failed` が出ます。期限の前に作り直し、`secret put` で設定し直してください。
+シークレットは `cloudflare.config.ts` の `bindings.secret()` に書いたものがすべて必須で、1 つでも登録が無いとデプロイが失敗します。Twitch の配信を表示しないときは `TWITCH_CLIENT_ID` と `TWITCH_CLIENT_SECRET` を、セットリストの点検の Issue を作らないときは `GITHUB_TOKEN` を、`cloudflare.config.ts` から外します。登録済みの値は、次からのデプロイに引き継がれます。1 つだけ変えるときは `npx cf workers secrets update <名前> --worker prnb-youtube-calendar` を実行し、種類に `secret_text` を選んで値を入力します。
 
-自動デプロイは、Cloudflare のダッシュボードの Workers & Pages → `prnb-youtube-calendar` → Settings → Builds で、このリポジトリを接続して設定します(Build command: `npm run build`、Deploy command: `npx wrangler deploy`)。`main` への push で本番にデプロイされ、ほかのブランチの push ではプレビュー版がアップロードされます。
+`GITHUB_TOKEN` は fine-grained personal access token で作り、対象はこのリポジトリだけ、権限は Issues の Read and write だけにします。期限が切れると Issue が作られなくなり、Workers のログに `setlist audit failed` が出ます。期限の前に作り直し、上のコマンドで設定し直してください。
+
+自動デプロイは、Cloudflare のダッシュボードの Workers & Pages → `prnb-youtube-calendar` → Settings → Builds で、このリポジトリを接続して設定します(Build command: `npm run build`、Deploy command: `npx cf deploy --prebuilt`、Preview command: `npx cf previews deploy`)。`main` への push で本番にデプロイされ、ほかのブランチの push ではプレビュー版がアップロードされます。Preview command には `--prebuilt` を付けません(プレビュー用の設定で作り直すため)。
 
 ## 運用
 
@@ -99,22 +99,21 @@ Worker と D1 の名前は旧名の `prnb-youtube-calendar` のままです。
 
 ### Cron の間隔を変えるとき
 
-自動デプロイでは、Cron の設定は本番に反映されません。`wrangler.jsonc` の `triggers.crons` を変えて `main` に取り込んだあと、次のコマンドを実行します。
+`cloudflare.config.ts` の `triggers` を変えて `main` に取り込んだあと、ダッシュボードの Settings → Trigger events で設定が変わったかを確かめます。変わっていないときは、次のコマンドを実行します。
 
 ```bash
-npm run build                 # Cron の設定を含むデプロイ用の設定ファイルを作り直す
-npx wrangler triggers deploy  # Cron の設定だけを本番に反映する
+npx cf workers triggers deploy  # ビルドして、Cron の設定だけを本番に反映する
 ```
 
-実行間隔が切り替わるまで、20 分ほどかかることがあります。反映された設定はダッシュボードの Settings → Trigger events で確認できます。
+実行間隔が切り替わるまで、20 分ほどかかることがあります。
 
 ### 同期の状態の確認
 
-本番の D1 の同期の日時を確認します。日時は UTC です。
+本番の D1 の同期の日時を確認します。日時は UTC です。`cf d1` のコマンドは、`--local` を付けないと本番の D1 に対して動きます。
 
 ```bash
-npx wrangler d1 execute prnb-youtube-calendar --remote \
-  --command "SELECT label, synced_at, twitch_synced_at FROM channels ORDER BY sort_order"
+npx cf d1 query 135d926c-0427-409d-8fcd-ab3d296bcc63 \
+  --sql "SELECT label, synced_at, twitch_synced_at FROM channels ORDER BY sort_order"
 ```
 
 `[code: 7403]` のエラーは一時的なものです。少し待ってからやり直してください。
@@ -124,8 +123,8 @@ npx wrangler d1 execute prnb-youtube-calendar --remote \
 `channels` に ID を 1 行追加すると、次の Cron から過去分の取り込みが始まります。タイトルとアイコンは自動で取得します。
 
 ```bash
-npx wrangler d1 execute prnb-youtube-calendar --remote \
-  --command "INSERT INTO channels (id, color, sort_order) VALUES ('UCxxxxxxxxxxxxxxxxxxxxxx', '#f472b6', 1)"
+npx cf d1 query 135d926c-0427-409d-8fcd-ab3d296bcc63 \
+  --sql "INSERT INTO channels (id, color, sort_order) VALUES ('UCxxxxxxxxxxxxxxxxxxxxxx', '#f472b6', 1)"
 ```
 
 | 列 | 内容 |

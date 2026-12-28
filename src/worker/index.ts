@@ -94,7 +94,7 @@ function clientKey(ip: string | undefined): string {
 }
 
 /**
- * 1 つの IP から 1 分間に受け付ける回数を制限する(回数は wrangler.jsonc の ratelimits)。
+ * 1 つの IP から 1 分間に受け付ける回数を制限する(回数は cloudflare.config.ts の API_LIMITER と SEARCH_LIMITER)。
  * バインディングが無い環境(プレビュー)では制限しない
  */
 const rateLimit = (pick: (env: Bindings) => RateLimit | undefined): MiddlewareHandler<{ Bindings: Bindings }> =>
