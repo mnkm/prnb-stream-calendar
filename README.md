@@ -73,9 +73,10 @@ Cron の処理は `http://localhost:5173/cdn-cgi/local/scheduled` を開くと�
 npx cf auth login
 npx cf d1 create --name prnb-youtube-calendar   # 出力された ID で cloudflare.config.ts、package.json、下のコマンド例を書き換える
 npm run db:migrate:remote
-cp .dev.vars.example .dev.vars.production        # 本番のシークレットの値を記入(コミットされない)
+cp .dev.vars.example .dev.vars.production        # 本番のシークレットの値を記入(GITHUB_TOKEN は行頭の # を外す)
 npm run build
 npx cf deploy --prebuilt --secrets-file .dev.vars.production
+rm .dev.vars.production                          # 登録した値は引き継がれるので、ファイルは消す
 ```
 
 Worker と D1 の名前は旧名の `prnb-youtube-calendar` のままです。

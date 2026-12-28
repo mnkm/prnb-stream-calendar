@@ -37,12 +37,13 @@ const worker = defineWorker({
     GITHUB_REPO: bindings.text('mnkm/prnb-stream-calendar'),
 
     // シークレット。値はコミットしない(本番は cf workers secrets update、手元は .dev.vars)。
-    // ここに書いたものだけが .dev.vars から読み込まれる
+    // ここに書いたものだけが .dev.vars から読み込まれる。本番ではすべて必須で、登録が無いとデプロイが失敗する
+    // (使わないものは行ごと消す)
     YOUTUBE_API_KEY: bindings.secret(), // YouTube Data API v3 の API キー
     ADMIN_TOKEN: bindings.secret(), // POST /api/admin/sync 用のトークン
     TWITCH_CLIENT_ID: bindings.secret(), // Twitch のアプリの Client ID
-    TWITCH_CLIENT_SECRET: bindings.secret(), // Twitch のアプリの Client Secret(ID か Secret が無ければ Twitch は同期しない)
-    GITHUB_TOKEN: bindings.secret(), // セトリの点検の Issue を作るトークン(このリポジトリの Issues の読み書きだけを許可)。無ければ通知しない
+    TWITCH_CLIENT_SECRET: bindings.secret(), // Twitch のアプリの Client Secret(ID とともに消すと Twitch は同期しない)
+    GITHUB_TOKEN: bindings.secret(), // セトリの点検の Issue を作るトークン(このリポジトリの Issues の読み書きだけを許可)。消すと通知しない
   },
 });
 
