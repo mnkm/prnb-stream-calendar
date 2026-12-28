@@ -129,7 +129,7 @@ YouTube の、配信が終わったものと公開済みのものを、新しい
 - 正しくない値(知らない種別、範囲外の `limit`、形の違う `cursor` や `before`)はエラーにせず、指定が無いものとして扱います。
 - 1 つのチャンネルで絞り込むときは、`idx_videos_youtube_channel`(`channel_id, event_at`、YouTube の行だけ)を使います。
 
-公開 API には、次の制限があります(`src/worker/index.ts`、回数は `wrangler.jsonc` の `ratelimits`)。
+公開 API には、次の制限があります(`src/worker/index.ts`、回数は `cloudflare.config.ts` の `API_LIMITER` と `SEARCH_LIMITER`)。
 
 - **レート制限**: 1 つの IP(IPv6 は /64)から、API 全体で 1 分間に 200 回、キャッシュに無い検索は 1 分間に 30 回まで(iCal のフィードは、キャッシュに無いときだけ数えます)。超えると `429`(`Retry-After: 60`)を返します。数えるのは Cloudflare の拠点ごとなので、厳密な上限ではありません。
 - **入力の上限**: `/api/events` の期間は 15 分単位に広げて扱います。パスの ID は英数字と `_` `-` `:` の 64 文字までで、それ以外は `404` です。`cursor` は `nextCursor` の形のものだけを受け付けます。
@@ -172,9 +172,9 @@ YouTube の、配信が終わったものと公開済みのものを、新しい
 このサイトは、別の Worker(プロキシ)からサービスバインディングで呼ばれ、`https://mnkm.page/prnb-stream-calendar/` というサブパスで配信される想定です。プロキシは、先頭の `/prnb-stream-calendar` を外してからこの Worker に渡すので、この Worker から見たパスは、これまでどおり `/`、`/api/…`、`/assets/…` です(上の表のパスも、この Worker から見たものです。ブラウザからは、先頭に `/prnb-stream-calendar` が付きます)。
 
 - 画面が読み込むファイル(スクリプト・CSS・`theme.js`・favicon)と、画面からの API の呼び出しは、**ページからの相対指定** にしています(`vite.config.ts` の `base: './'` と、`src/client/lib/api.ts` の `api/…`)。同じビルドが、サブパスでも、ルート(ローカルの開発サーバー、プレビュー)でも動きます。
-- 画面の URL はパスを持たず、状態はクエリ(`?q=` など)だけです。存在しないパスには 404(`public/404.html`)を返します(`wrangler.jsonc` の `not_found_handling`)。どのパスにも画面を返す設定にすると、深いパスで開いたときに相対指定の基準がずれて、画面が真っ白になります。**画面にパスを持つページを足すとき、または API を `/api/…` のようにルートから指定するときは、サブパスで動かなくなる** ので注意してください。
+- 画面の URL はパスを持たず、状態はクエリ(`?q=` など)だけです。存在しないパスには 404(`public/404.html`)を返します(`cloudflare.config.ts` の `notFoundHandling`)。どのパスにも画面を返す設定にすると、深いパスで開いたときに相対指定の基準がずれて、画面が真っ白になります。**画面にパスを持つページを足すとき、または API を `/api/…` のようにルートから指定するときは、サブパスで動かなくなる** ので注意してください。
 - プロキシは、元のリクエストのヘッダーを引き継いで渡す必要があります(公開 API のレート制限が、`CF-Connecting-IP` でアクセス元を見分けるため)。また、この Worker が返すリダイレクト(`/index.html` → `/` など)の `Location` は、この Worker から見たパスなので、プロキシで先頭に `/prnb-stream-calendar` を足します。
-- workers.dev の URL(`https://prnb-youtube-calendar.<アカウント>.workers.dev`)は閉じています(`wrangler.jsonc` の `workers_dev: false`)。本番の入口は `https://mnkm.page/prnb-stream-calendar/` だけです。
+- workers.dev の URL(`https://prnb-youtube-calendar.<アカウント>.workers.dev`)は閉じています(`cloudflare.config.ts` の `workersDev: false`)。本番の入口は `https://mnkm.page/prnb-stream-calendar/` だけです。
 
 ## データモデル(D1)
 
